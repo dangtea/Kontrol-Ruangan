@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>IoT AC Control - 6 Ruangan</title>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
+
+<style>
+:root {
+    --primary-color: #3f51b5;
+    --accent-color: #00bcd4;
+    --bg-color: #f7f9fc;
+    --card-bg: #ffffff;
+    --shadow-deep: 0 10px 30px rgba(0, 0, 0, 0.12);
+    --status-online: #4caf50;
+    --status-offline: #f44336;
+    --power-off-color: #f44336;
+    --power-on-color: #4caf50;
+    --border-color: #e0e0e0;
+}
+
+body {
+    font-family: 'Poppins', sans-serif;
+    background: var(--bg-color);
+    margin: 0;
+    padding: 20px;
+}
+
+#container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 25px;
+}
+
+.card {
+    background: var(--card-bg);
+    padding: 30px;
+    border-radius: 20px;
+    box-shadow: var(--shadow-deep);
+    transition: transform 0.2s ease;
+}
+
+.card:hover {
+    transform: scale(1.02);
+}
+
+h2 {
+    font-size: 24px;
+    margin: 0 0 4px 0;
+    color: var(--primary-color);
+}
+
+.statusRow {
+    font-size: 16px;
+    margin-bottom: 20px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid var(--border-color);
+}
+.statusOnline { color: var(--status-online); font-weight: 700; }
+.statusOffline { color: var(--status-offline); font-weight: 700; }
+
+.btnPower {
+    width: 100%;
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    color: white;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.power-on { background: var(--power-on-color); }
+.power-off { background: var(--power-off-color); }
+
+.section {
+    margin-top: 20px;
+    padding-top: 15px;
+    border-top: 1px solid var(--border-color);
+}
+
+label {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: var(--primary-color);
+}
+
+select, input[type=range]{
+    width: 100%;
+}
+
+.tempVal {
+    font-size: 22px;
+    font-weight: 600;
+    color: #d32f2f;
+}
+
+.realtimeSlider {
+    opacity: 0.5;
+}
+</style>
+</head>
+
+<body>
+
+<h1 style="text-align:center;color:#3f51b5;font-weight:700;margin-bottom:25px;">
+    IoT AC Control – 6 Ruangan
+</h1>
+
+<div id="container"></div>
+
+<script>
+const MQTT_URL = "wss://broker.emqx.io:8084/mqtt";
+
+let rooms = ["AC_1","AC_2","AC_3","AC_4","AC_5","AC_6"];
+
+let state = {};
+let client = mqtt.connect(MQTT_URL);
+
+// Inisialisasi state
+rooms.forEach(id=>{
+    state[id] = {
+        d4: 1,
+        d5: 1,
+        temp: 20,
+        room: "--",
+        mode: "Auto",
+        online: false
+    };
+});
+
+// --------------------------------------
+// UI CARD
+// --------------------------------------
+function uiCard(id){
+return `
+<div class="card" id="card_${id}">
+    <h2>Ruangan ${id.replace("AC_","")}</h2>
+
+    <div class="statusRow">
+        Connection IoT:
+        <span id="${id}_status" class="statusOffline">Offline</span>
+    </div>
+
+    <button id="${id}_btnPower" class="btnPower power-off" onclick="togglePower('${id}')">
+        Turn ON
+    </button>
+
+    <div class="section">
+        <label>Mode:</label>
+        <select id="${id}_mode" onchange="setMode('${id}')">
+            <option value="Auto">Auto</option>
+            <option value="ManualOn">Manual ON</option>
+            <option value="ManualOff">Manual OFF</option>
+        </select>
+    </div>
+
+    <div class="section">
+        <label>Suhu Realtime:</label>
+        <span class="tempVal" id="${id}_room">--</span> °C
+        <input type="range" min="10" max="40" value="20" disabled class="realtimeSlider" id="${id}_sliderReal">
+    </div>
+
+    <div class="section">
+        <label>Set Suhu:</label>
+        <span id="${id}_setTempText" class="tempVal">20</span> °C
+        <input type="range" min="16" max="30" value="20" id="${id}_setTemp"
+               oninput="updateSetTempUI('${id}',this.value)"
+               onchange="sendSetTemp('${id}',this.value)">
+    </div>
+</div>`;
+}
+
+function renderAll(){
+    let html = "";
+    rooms.forEach(id=> html += uiCard(id));
+    document.getElementById("container").innerHTML = html;
+}
+
+// --------------------------------------
+// UPDATE UI
+// --------------------------------------
+function updateUI(id){
+    document.getElementById(id+"_status").innerText =
+        state[id].online ? "Online" : "Offline";
+
+    document.getElementById(id+"_status").className =
+        state[id].online ? "statusOnline" : "statusOffline";
+
+    document.getElementById(id+"_room").innerText = state[id].room;
+
+    let sliderReal = document.getElementById(id+"_sliderReal");
+    sliderReal.value = (state[id].room === "--") ? 20 : state[id].room;
+
+    let btn = document.getElementById(id+"_btnPower");
+    if (state[id].d4 == 0) {
+        btn.className = "btnPower power-on";
+        btn.innerText = "Turn OFF";
+    } else {
+        btn.className = "btnPower power-off";
+        btn.innerText = "Turn ON";
+    }
+
+    document.getElementById(id+"_mode").value = state[id].mode;
+    document.getElementById(id+"_setTempText").innerText = state[id].temp;
+    document.getElementById(id+"_setTemp").value = state[id].temp;
+}
+
+// --------------------------------------
+// SEND COMMAND
+// --------------------------------------
+function sendCmd(id, obj){
+    client.publish(`iot/${id}/cmd`, JSON.stringify(obj));
+}
+
+function togglePower(id){
+    let newState = state[id].d4 === 0 ? 1 : 0;
+    sendCmd(id, { d4: newState });
+}
+
+function setMode(id){
+    let mode = document.getElementById(id+"_mode").value;
+    sendCmd(id, { mode: mode });
+}
+
+function updateSetTempUI(id,val){
+    document.getElementById(id+"_setTempText").innerText = val;
+}
+
+function sendSetTemp(id,val){
+    sendCmd(id, { temp: parseInt(val) });
+}
+
+// --------------------------------------
+// MQTT INIT
+// --------------------------------------
+client.on("connect", ()=>{
+    rooms.forEach(id=>{
+        client.subscribe(`iot/${id}/status`);
+        client.subscribe(`iot/${id}/status/online`);
+    });
+});
+
+// --------------------------------------
+// MQTT MESSAGE HANDLER (PERBAIKAN BESAR)
+// --------------------------------------
+client.on("message",(topic,msg)=>{
+
+    let parts = topic.split("/");
+    let id = parts[1];  // AC_1, AC_2, ...
+
+    if (!rooms.includes(id)) return;
+
+    // --- ONLINE STATUS ---
+    if (topic.endsWith("status/online")) {
+        state[id].online = (msg.toString()==="1");
+        updateUI(id);
+        return;
+    }
+
+    // --- STATUS ---
+    if (topic.endsWith("status")) {
+        let data = JSON.parse(msg.toString());
+        state[id].temp = data.temp;
+        state[id].room = data.room.toFixed(1);
+        state[id].d4 = data.d4;
+        state[id].d5 = data.d5;
+        state[id].mode = data.mode;
+        updateUI(id);
+    }
+});
+
+// --------------------------------------
+document.addEventListener("DOMContentLoaded",()=>{
+    renderAll();
+    rooms.forEach(id=> updateUI(id));
+});
+</script>
+</body>
+</html>
